@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#define LOG_TAG "android.hardware.radio@1.4-service.legacy"
+#define LOG_TAG "android.hardware.radio@1.5-service.legacy"
 
 #include "Radio.h"
 #include <string>
@@ -46,13 +46,20 @@
         }                                               \
     } while (0)
 
-#define MAYBE_WRAP_V1_4_CALL(method, ...)                    \
-    do {                                                     \
-        auto realRadio_V1_4 = getRealRadio_V1_4();           \
-        if (realRadio_V1_4 != nullptr) {                     \
-            LOG(WARNING) << "Using wrapper when not needed"; \
-            return realRadio_V1_4->method(__VA_ARGS__);      \
-        }                                                    \
+#define MAYBE_WRAP_V1_4_CALL(method, ...)               \
+    do {                                                \
+        auto realRadio_V1_4 = getRealRadio_V1_4();      \
+        if (realRadio_V1_4 != nullptr) {                \
+            return realRadio_V1_4->method(__VA_ARGS__); \
+        }                                               \
+    } while (0)
+
+#define MAYBE_WRAP_V1_5_CALL(method, ...)               \
+    do {                                                \
+        auto realRadio_V1_5 = getRealRadio_V1_5();      \
+        if (realRadio_V1_5 != nullptr) {                \
+            return realRadio_V1_5->method(__VA_ARGS__); \
+        }                                               \
     } while (0)
 
 namespace android::hardware::radio::implementation {
@@ -62,8 +69,8 @@ Radio::Radio(sp<V1_0::IRadio> realRadio) : mRealRadio(realRadio) {}
 // Methods from ::android::hardware::radio::V1_0::IRadio follow.
 Return<void> Radio::setResponseFunctions(const sp<V1_0::IRadioResponse>& radioResponse,
                                          const sp<V1_0::IRadioIndication>& radioIndication) {
-    mRadioResponse->mRealRadioResponse = V1_4::IRadioResponse::castFrom(radioResponse);
-    mRadioIndication->mRealRadioIndication = V1_4::IRadioIndication::castFrom(radioIndication);
+    mRadioResponse->mRealRadioResponse = V1_5::IRadioResponse::castFrom(radioResponse);
+    mRadioIndication->mRealRadioIndication = V1_5::IRadioIndication::castFrom(radioIndication);
     WRAP_V1_0_CALL(setResponseFunctions, mRadioResponse, mRadioIndication);
 }
 
@@ -773,6 +780,96 @@ V1_0::DataProfileInfo Get1_0DataProfileInfo(const V1_4::DataProfileInfo& dataPro
     return legacyProfile;
 }
 
+V1_4::DataProfileInfo Get1_4DataProfileInfo(const V1_5::DataProfileInfo& dataProfileInfo) {
+    V1_4::DataProfileInfo newProfile = {};
+    newProfile.profileId = dataProfileInfo.profileId;
+    newProfile.apn = dataProfileInfo.apn;
+    newProfile.protocol = dataProfileInfo.protocol;
+    newProfile.roamingProtocol = dataProfileInfo.roamingProtocol;
+    newProfile.authType = dataProfileInfo.authType;
+    newProfile.user = dataProfileInfo.user;
+    newProfile.password = dataProfileInfo.password;
+    newProfile.type = dataProfileInfo.type;
+    newProfile.maxConnsTime = dataProfileInfo.maxConnsTime;
+    newProfile.maxConns = dataProfileInfo.maxConns;
+    newProfile.waitTime = dataProfileInfo.waitTime;
+    newProfile.enabled = dataProfileInfo.enabled;
+    newProfile.supportedApnTypesBitmap =
+            (hidl_bitfield<V1_4::ApnTypes>)dataProfileInfo.supportedApnTypesBitmap;
+    newProfile.bearerBitmap = dataProfileInfo.bearerBitmap;
+    newProfile.mtu = dataProfileInfo.mtuV4 > 0 ? dataProfileInfo.mtuV4 : dataProfileInfo.mtuV6;
+    newProfile.preferred = dataProfileInfo.preferred;
+    newProfile.persistent = dataProfileInfo.persistent;
+    return newProfile;
+}
+
+V1_1::RadioAccessSpecifier Get1_1RadioAccessSpecifier(
+        const V1_5::RadioAccessSpecifier& radioAccessSpecifier) {
+    V1_1::RadioAccessSpecifier newSpecifier = {};
+    newSpecifier.radioAccessNetwork =
+            (V1_1::RadioAccessNetworks)radioAccessSpecifier.radioAccessNetwork;
+    newSpecifier.channels = radioAccessSpecifier.channels;
+
+    switch (radioAccessSpecifier.bands.getDiscriminator()) {
+        case V1_5::RadioAccessSpecifier::Bands::hidl_discriminator::geranBands:
+            newSpecifier.geranBands = radioAccessSpecifier.bands.geranBands();
+            break;
+        case V1_5::RadioAccessSpecifier::Bands::hidl_discriminator::utranBands: {
+            hidl_vec<V1_1::UtranBands> bands;
+            bands.resize(radioAccessSpecifier.bands.utranBands().size());
+            for (size_t i = 0; i < bands.size(); ++i)
+                bands[i] = (V1_1::UtranBands)radioAccessSpecifier.bands.utranBands()[i];
+            newSpecifier.utranBands = bands;
+            break;
+        }
+        case V1_5::RadioAccessSpecifier::Bands::hidl_discriminator::eutranBands: {
+            hidl_vec<V1_1::EutranBands> bands;
+            bands.resize(radioAccessSpecifier.bands.eutranBands().size());
+            for (size_t i = 0; i < bands.size(); ++i)
+                bands[i] = (V1_1::EutranBands)radioAccessSpecifier.bands.eutranBands()[i];
+            newSpecifier.eutranBands = bands;
+            break;
+        }
+        default:
+            // NGRAN bands are not supported by the legacy interface.
+            break;
+    }
+
+    return newSpecifier;
+}
+
+hidl_vec<V1_1::RadioAccessSpecifier> Get1_1RadioAccessSpecifiers(
+        const hidl_vec<V1_5::RadioAccessSpecifier>& radioAccessSpecifiers) {
+    std::vector<V1_1::RadioAccessSpecifier> newSpecifiers;
+    for (const V1_5::RadioAccessSpecifier& specifier : radioAccessSpecifiers) {
+        // NGRAN is not supported by the legacy interface.
+        if (specifier.bands.getDiscriminator() ==
+            V1_5::RadioAccessSpecifier::Bands::hidl_discriminator::ngranBands)
+            continue;
+        newSpecifiers.push_back(Get1_1RadioAccessSpecifier(specifier));
+    }
+    return hidl_vec(newSpecifiers);
+}
+
+V1_2::NetworkScanRequest Get1_2NetworkScanRequest(const V1_5::NetworkScanRequest& request) {
+    V1_2::NetworkScanRequest newRequest = {};
+    newRequest.type = request.type;
+    newRequest.interval = request.interval;
+    newRequest.specifiers = Get1_1RadioAccessSpecifiers(request.specifiers);
+    newRequest.maxSearchTime = request.maxSearchTime;
+    newRequest.incrementalResults = request.incrementalResults;
+    newRequest.incrementalResultsPeriodicity = request.incrementalResultsPeriodicity;
+    newRequest.mccMncs = request.mccMncs;
+    return newRequest;
+}
+
+hidl_vec<hidl_string> GetAddressStrings(const hidl_vec<V1_5::LinkAddress>& addresses) {
+    hidl_vec<hidl_string> addressStrings;
+    addressStrings.resize(addresses.size());
+    for (size_t i = 0; i < addresses.size(); ++i) addressStrings[i] = addresses[i].address;
+    return addressStrings;
+}
+
 // Methods from ::android::hardware::radio::V1_4::IRadio follow.
 Return<void> Radio::setupDataCall_1_4(int32_t serial, V1_4::AccessNetwork accessNetwork,
                                       const V1_4::DataProfileInfo& dataProfileInfo,
@@ -963,6 +1060,195 @@ Return<void> Radio::getSignalStrength_1_4(int32_t serial) {
     WRAP_V1_0_CALL(getSignalStrength, serial);
 }
 
+// Methods from ::android::hardware::radio::V1_5::IRadio follow.
+Return<void> Radio::setSignalStrengthReportingCriteria_1_5(
+        int32_t serial, const V1_5::SignalThresholdInfo& signalThresholdInfo,
+        V1_5::AccessNetwork accessNetwork) {
+    MAYBE_WRAP_V1_5_CALL(setSignalStrengthReportingCriteria_1_5, serial, signalThresholdInfo,
+                         accessNetwork);
+
+    MAYBE_WRAP_V1_2_CALL(setSignalStrengthReportingCriteria, serial,
+                         signalThresholdInfo.hysteresisMs, signalThresholdInfo.hysteresisDb,
+                         signalThresholdInfo.thresholds, (V1_2::AccessNetwork)accessNetwork);
+
+    // TODO implement
+    return Void();
+}
+
+Return<void> Radio::setLinkCapacityReportingCriteria_1_5(
+        int32_t serial, int32_t hysteresisMs, int32_t hysteresisDlKbps, int32_t hysteresisUlKbps,
+        const hidl_vec<int32_t>& thresholdsDownlinkKbps,
+        const hidl_vec<int32_t>& thresholdsUplinkKbps, V1_5::AccessNetwork accessNetwork) {
+    MAYBE_WRAP_V1_5_CALL(setLinkCapacityReportingCriteria_1_5, serial, hysteresisMs,
+                         hysteresisDlKbps, hysteresisUlKbps, thresholdsDownlinkKbps,
+                         thresholdsUplinkKbps, accessNetwork);
+
+    MAYBE_WRAP_V1_2_CALL(setLinkCapacityReportingCriteria, serial, hysteresisMs, hysteresisDlKbps,
+                         hysteresisUlKbps, thresholdsDownlinkKbps, thresholdsUplinkKbps,
+                         (V1_2::AccessNetwork)accessNetwork);
+
+    // TODO implement
+    return Void();
+}
+
+Return<void> Radio::enableUiccApplications(int32_t serial, bool enable) {
+    MAYBE_WRAP_V1_5_CALL(enableUiccApplications, serial, enable);
+
+    // TODO implement
+    return Void();
+}
+
+Return<void> Radio::areUiccApplicationsEnabled(int32_t serial) {
+    MAYBE_WRAP_V1_5_CALL(areUiccApplicationsEnabled, serial);
+
+    // TODO implement
+    return Void();
+}
+
+Return<void> Radio::setSystemSelectionChannels_1_5(
+        int32_t serial, bool specifyChannels,
+        const hidl_vec<V1_5::RadioAccessSpecifier>& specifiers) {
+    MAYBE_WRAP_V1_5_CALL(setSystemSelectionChannels_1_5, serial, specifyChannels, specifiers);
+
+    MAYBE_WRAP_V1_3_CALL(setSystemSelectionChannels, serial, specifyChannels,
+                         Get1_1RadioAccessSpecifiers(specifiers));
+
+    // TODO implement
+    return Void();
+}
+
+Return<void> Radio::startNetworkScan_1_5(int32_t serial, const V1_5::NetworkScanRequest& request) {
+    MAYBE_WRAP_V1_5_CALL(startNetworkScan_1_5, serial, request);
+
+    V1_2::NetworkScanRequest request_1_2 = Get1_2NetworkScanRequest(request);
+    MAYBE_WRAP_V1_4_CALL(startNetworkScan_1_4, serial, request_1_2);
+    MAYBE_WRAP_V1_2_CALL(startNetworkScan_1_2, serial, request_1_2);
+
+    V1_1::NetworkScanRequest legacyRequest = {};
+    legacyRequest.type = request.type;
+    legacyRequest.interval = request.interval;
+    legacyRequest.specifiers = Get1_1RadioAccessSpecifiers(request.specifiers);
+
+    MAYBE_WRAP_V1_1_CALL(startNetworkScan, serial, legacyRequest);
+
+    // TODO implement
+    return Void();
+}
+
+Return<void> Radio::setupDataCall_1_5(int32_t serial, V1_5::AccessNetwork accessNetwork,
+                                      const V1_5::DataProfileInfo& dataProfileInfo,
+                                      bool roamingAllowed, V1_2::DataRequestReason reason,
+                                      const hidl_vec<V1_5::LinkAddress>& addresses,
+                                      const hidl_vec<hidl_string>& dnses) {
+    MAYBE_WRAP_V1_5_CALL(setupDataCall_1_5, serial, accessNetwork, dataProfileInfo, roamingAllowed,
+                         reason, addresses, dnses);
+
+    V1_4::DataProfileInfo profile = Get1_4DataProfileInfo(dataProfileInfo);
+    hidl_vec<hidl_string> addressStrings = GetAddressStrings(addresses);
+
+    MAYBE_WRAP_V1_4_CALL(setupDataCall_1_4, serial, (V1_4::AccessNetwork)accessNetwork, profile,
+                         roamingAllowed, reason, addressStrings, dnses);
+
+    MAYBE_WRAP_V1_2_CALL(setupDataCall_1_2, serial, (V1_2::AccessNetwork)accessNetwork,
+                         Get1_0DataProfileInfo(profile), profile.persistent, roamingAllowed,
+                         mRadioResponse->mDataRoaming, reason, addressStrings, dnses);
+
+    WRAP_V1_0_CALL(setupDataCall, serial, mRadioResponse->mRat, Get1_0DataProfileInfo(profile),
+                   profile.persistent, roamingAllowed, mRadioResponse->mDataRoaming);
+}
+
+Return<void> Radio::setInitialAttachApn_1_5(int32_t serial,
+                                            const V1_5::DataProfileInfo& dataProfileInfo) {
+    MAYBE_WRAP_V1_5_CALL(setInitialAttachApn_1_5, serial, dataProfileInfo);
+
+    V1_4::DataProfileInfo profile = Get1_4DataProfileInfo(dataProfileInfo);
+    MAYBE_WRAP_V1_4_CALL(setInitialAttachApn_1_4, serial, profile);
+
+    WRAP_V1_0_CALL(setInitialAttachApn, serial, Get1_0DataProfileInfo(profile), profile.persistent,
+                   mRadioResponse->mDataRoaming);
+}
+
+Return<void> Radio::setDataProfile_1_5(int32_t serial,
+                                       const hidl_vec<V1_5::DataProfileInfo>& profiles) {
+    MAYBE_WRAP_V1_5_CALL(setDataProfile_1_5, serial, profiles);
+
+    hidl_vec<V1_4::DataProfileInfo> newProfiles;
+    newProfiles.resize(profiles.size());
+    for (size_t i = 0; i < profiles.size(); ++i)
+        newProfiles[i] = Get1_4DataProfileInfo(profiles[i]);
+
+    MAYBE_WRAP_V1_4_CALL(setDataProfile_1_4, serial, newProfiles);
+
+    std::vector<V1_0::DataProfileInfo> legacyProfiles;
+    for (const V1_4::DataProfileInfo& profile : newProfiles) {
+        if (profile.persistent) legacyProfiles.push_back(Get1_0DataProfileInfo(profile));
+    }
+
+    if (legacyProfiles.size())
+        WRAP_V1_0_CALL(setDataProfile, serial, hidl_vec(legacyProfiles),
+                       mRadioResponse->mDataRoaming);
+
+    return Void();
+}
+
+Return<void> Radio::setRadioPower_1_5(int32_t serial, bool powerOn, bool forEmergencyCall,
+                                      bool preferredForEmergencyCall) {
+    MAYBE_WRAP_V1_5_CALL(setRadioPower_1_5, serial, powerOn, forEmergencyCall,
+                         preferredForEmergencyCall);
+
+    WRAP_V1_0_CALL(setRadioPower, serial, powerOn);
+}
+
+Return<void> Radio::setIndicationFilter_1_5(
+        int32_t serial, hidl_bitfield<V1_5::IndicationFilter> indicationFilter) {
+    MAYBE_WRAP_V1_5_CALL(setIndicationFilter_1_5, serial, indicationFilter);
+
+    return setIndicationFilter_1_2(serial, (hidl_bitfield<V1_2::IndicationFilter>)indicationFilter);
+}
+
+Return<void> Radio::getBarringInfo(int32_t serial) {
+    MAYBE_WRAP_V1_5_CALL(getBarringInfo, serial);
+
+    // TODO implement
+    return Void();
+}
+
+Return<void> Radio::getVoiceRegistrationState_1_5(int32_t serial) {
+    MAYBE_WRAP_V1_5_CALL(getVoiceRegistrationState_1_5, serial);
+
+    WRAP_V1_0_CALL(getVoiceRegistrationState, serial);
+}
+
+Return<void> Radio::getDataRegistrationState_1_5(int32_t serial) {
+    MAYBE_WRAP_V1_5_CALL(getDataRegistrationState_1_5, serial);
+
+    WRAP_V1_0_CALL(getDataRegistrationState, serial);
+}
+
+Return<void> Radio::setNetworkSelectionModeManual_1_5(int32_t serial,
+                                                      const hidl_string& operatorNumeric,
+                                                      V1_5::RadioAccessNetworks ran) {
+    MAYBE_WRAP_V1_5_CALL(setNetworkSelectionModeManual_1_5, serial, operatorNumeric, ran);
+
+    WRAP_V1_0_CALL(setNetworkSelectionModeManual, serial, operatorNumeric);
+}
+
+Return<void> Radio::sendCdmaSmsExpectMore(int32_t serial, const V1_0::CdmaSmsMessage& sms) {
+    MAYBE_WRAP_V1_5_CALL(sendCdmaSmsExpectMore, serial, sms);
+
+    // The legacy interface has no "expect more" variant, but the response is handled the same
+    // way by the framework, so send it as a regular CDMA SMS.
+    WRAP_V1_0_CALL(sendCdmaSms, serial, sms);
+}
+
+Return<void> Radio::supplySimDepersonalization(int32_t serial, V1_5::PersoSubstate persoType,
+                                               const hidl_string& controlKey) {
+    MAYBE_WRAP_V1_5_CALL(supplySimDepersonalization, serial, persoType, controlKey);
+
+    // The legacy interface only supports network depersonalization.
+    WRAP_V1_0_CALL(supplyNetworkDepersonalization, serial, controlKey);
+}
+
 sp<V1_1::IRadio> Radio::getRealRadio_V1_1() {
     return V1_1::IRadio::castFrom(mRealRadio).withDefault(nullptr);
 }
@@ -977,6 +1263,10 @@ sp<V1_3::IRadio> Radio::getRealRadio_V1_3() {
 
 sp<V1_4::IRadio> Radio::getRealRadio_V1_4() {
     return V1_4::IRadio::castFrom(mRealRadio).withDefault(nullptr);
+}
+
+sp<V1_5::IRadio> Radio::getRealRadio_V1_5() {
+    return V1_5::IRadio::castFrom(mRealRadio).withDefault(nullptr);
 }
 
 }  // namespace android::hardware::radio::implementation
